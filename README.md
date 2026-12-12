@@ -180,7 +180,7 @@ Original authors, contributors, copyright notices and applicable third-party lic
 
   **Maintained by Anshdeep Singh**
 
-  [GitHub](https://github.com/anshdeepofficial1) · [Portfolio](https://anshdeepofficial1.vercel.app) · [Support development](https://buymeacoffee.com/anshdeepofficial)
+  [GitHub](https://github.com/anshdeepofficial1) · [Portfolio](https://anshdeepofficial1.tech) · [Support development](https://buymeacoffee.com/anshdeepofficial)
 
   If ZYLO is useful to you, consider starring the repository.
 
