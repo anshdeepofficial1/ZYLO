@@ -64,6 +64,13 @@ async function loadStreamScreen(instance = "") {
           });
           const mockPaths = new Map([
             [
+              "ott-availability",
+              `export const checkOttAvailability = async () => ({ status: "digital" });
+               export const availabilityPresentation = ({ status }) => ({ label: status });
+               export const availabilityInputFromItem = (item) => item;
+               export const getCachedOttAvailability = () => ({ status: "digital" });`
+            ],
+            [
               "router",
               `export const Router = { getCurrent: () => "stream", navigate: async (...args) => globalThis.__NUVIO_TEST_NAVIGATE__?.(...args), back: () => {} };`
             ],
@@ -85,6 +92,7 @@ async function loadStreamScreen(instance = "") {
             ]
           ]);
           for (const [filter, path] of [
+            [/ottAvailabilityClient\.js$/, "ott-availability"],
             [/router\.js$/, "router"],
             [/playerSettingsStore\.js$/, "player-settings"],
             [/streamPreferencesStore\.js$/, "stream-preferences"],

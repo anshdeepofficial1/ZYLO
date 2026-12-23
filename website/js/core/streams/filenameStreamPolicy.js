@@ -43,10 +43,20 @@ export function toggleFilenameStreamFilter(selected, method) {
 }
 
 export function filterFilenameStreams(streams = [], settings = {}, capabilities = null) {
+  if (streams.some(isTheatricalPrint)) streams = streams.filter((stream) => !isTheatricalPrint(stream));
   const selected = filenameStreamFilter(settings);
   if (selected.includes("all")) return streams;
   const device = capabilities || getDeviceCapabilities();
   return streams.filter((stream) =>
     selected.includes(classifyStreamFilename(stream, device).method)
   );
+}
+
+export function isTheatricalPrint(stream) {
+  const quality = /\b(?:hd[ ._-]?)?(?:cam(?:rip)?|ts|tc|scr)\b|\b(?:tele[ ._-]?(?:sync|cine)|(?:dvd|web)[ ._-]?scr(?:eener)?|screener|theatrical[ ._-]?(?:only|print))\b/i;
+  return [
+    stream?.quality, stream?.name, stream?.title, stream?.description,
+    stream?.behaviorHints?.filename, stream?.debridCacheStatus?.cachedName,
+    stream?.resolve?.filename, stream?.resolve?.torrentName, stream?.raw?.parsed?.quality
+  ].some((value) => quality.test(String(value || "")));
 }

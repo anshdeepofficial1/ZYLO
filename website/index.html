@@ -24,6 +24,12 @@
     <link rel="stylesheet" href="css/themes.css?v=20260509s" />
     <link rel="stylesheet" href="css/desktop.css?v=20260821" />
     <link rel="stylesheet" href="css/browser-player.css?v=20261103" />
+    <link rel="stylesheet" href="css/zylo-redesign.css?v=20261223" />
+
+    <link rel="preconnect" href="https://cinemeta-catalogs.strem.io" crossorigin />
+    <link rel="preconnect" href="https://v3-cinemeta.strem.io" crossorigin />
+    <link rel="preconnect" href="https://images.metahub.space" />
+    <link rel="dns-prefetch" href="https://archive.org" />
   </head>
   <body>
     <script src="boot-guard.js"></script>
@@ -33,10 +39,11 @@
     ></script>
     <script src="nuvio.env.js"></script>
 
-    <script src="assets/libs/qrcode-generator.js"></script>
+    <script src="assets/libs/qrcode-generator.js" defer></script>
 
     <script
       src="app.bundle.js?v=20260531supporters2"
+      defer
       onerror="window.NuvioBootGuard && window.NuvioBootGuard.scriptFailed(this.src)"
     ></script>
   </body>

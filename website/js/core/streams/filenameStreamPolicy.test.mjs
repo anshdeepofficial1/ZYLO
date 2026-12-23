@@ -32,6 +32,14 @@ const video = row("video", "Film.HEVC.AAC.mkv");
 const unknown = row("unknown", "Film 1080p");
 const rows = [remux, audio, unknown, video, direct];
 const ids = (streams) => streams.map((stream) => stream.id);
+
+test("theatrical prints are excluded even when all filename methods are allowed", () => {
+  const web = row("web", "Film.1080p.WEB-DL.mp4");
+  const prints = ["CAM", "HDCAM", "HDTS", "TS", "TC", "SCR", "DVD-Screener", "telesync"]
+    .map((quality) => row(quality, `Film.1080p.${quality}.mkv`));
+  assert.deepEqual(filterFilenameStreams([...prints, web], { filenameStreamFilter: ["all"] }), [web]);
+  assert.deepEqual(filterFilenameStreams([row("camera", "Camera.Obscura.WEB-DL.mp4")]).map(({ id }) => id), ["camera"]);
+});
 test("new filename filter defaults All and never revives retired metadata preferences", () => {
   assert.equal(normalizePlayerSettings({}).filenamePlaybackRoutingEnabled, true);
   assert.equal(

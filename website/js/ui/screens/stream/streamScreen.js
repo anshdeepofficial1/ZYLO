@@ -3,7 +3,8 @@ import {
   reusableStreamPreference
 } from "../../../core/streams/streamReusePreference.js";
 import { BrowserOfflineDownloadOptions } from "../../components/browserOfflineDownloadOptions.js";
-import { filterFilenameStreams } from "../../../core/streams/filenameStreamPolicy.js";
+import { filterFilenameStreams, isTheatricalPrint } from "../../../core/streams/filenameStreamPolicy.js";
+import { availabilityPresentation, checkOttAvailability } from "../../../core/availability/ottAvailabilityClient.js";
 import { renderFilenamePlaybackBadge } from "../../components/filenamePlaybackBadge.js";
 import { resolveHdrPreference } from "../../../core/streams/streamHdrPreference.js";
 
@@ -3243,9 +3244,10 @@ export const StreamScreen = {
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     const filtered = this.getFilteredStreams();
-    const selected =
-      offlineStream || filtered.find((stream) => stream.id === streamId) || filtered[0];
-    if (!selected) {
+    const selected = offlineStream || (streamId
+      ? filtered.find((stream) => stream.id === streamId)
+      : filtered[0]);
+    if (!selected || isTheatricalPrint(selected)) {
       return;
     }
     this._labelProbePaused = true;
@@ -3276,6 +3278,24 @@ export const StreamScreen = {
         ? this.streams
         : this.getFilteredStreams();
     const itemType = normalizeType(this.params?.itemType);
+    const episode = this.params?.episodes?.find((entry) => entry.id === this.params.videoId);
+    if (Environment.isBrowser() && !offlineObjectUrl) {
+      const availability = await checkOttAvailability({
+        title: this.params?.itemTitle || this.params?.playerTitle,
+        year: this.params?.year,
+        imdbId: this.params?.imdbId,
+        tmdbId: this.params?.tmdbId,
+        type: itemType
+      }, { timeoutMs: 4500 });
+      if (!selectionCurrent()) return;
+      const episodeUpcoming = Date.parse(episode?.released || "") > Date.now();
+      if (availability.status !== "digital" || episodeUpcoming) {
+        this._labelProbePaused = false;
+        StartupLoadingOverlay.finish();
+        this.showStreamToast(episodeUpcoming ? "This episode has not been released yet." : availabilityPresentation(availability).label);
+        return;
+      }
+    }
     const startFromBeginning = Boolean(this.params?.startFromBeginning);
     const routeResumeProgress = {
       positionMs: Number(this.params?.resumePositionMs || 0) || 0,

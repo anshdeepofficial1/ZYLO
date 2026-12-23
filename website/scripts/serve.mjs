@@ -29,6 +29,8 @@ import { inspectFFmpegRuntime, resolveFFmpegPath } from "../services/shared/ffmp
 import { normalizeRemuxPolicy, normalizeRemuxCacheMiB } from "../js/core/player/remuxPolicy.js";
 
 import { createMdbListBridgeHandler } from "../services/mdblist-bridge/bridge.mjs";
+import { queryJustWatchAvailability } from "../server-lib/ottAvailability.js";
+import { fetchArchiveSubtitleVtt } from "../server-lib/iaSubtitle.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -397,6 +399,67 @@ async function proxyLocalMediaRequest(request, response, pathname) {
 const server = http.createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+    if (requestUrl.pathname === "/api/availability") {
+      response.setHeader("Access-Control-Allow-Origin", "*");
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      if (request.method === "OPTIONS") {
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+      const input =
+        request.method === "GET"
+          ? Object.fromEntries(requestUrl.searchParams.entries())
+          : await new Promise((resolve) => {
+              let body = "";
+              request.on("data", (chunk) => {
+                if (body.length < 32_768) body += chunk;
+              });
+              request.on("end", () => {
+                try {
+                  resolve(JSON.parse(body || "{}"));
+                } catch {
+                  resolve({});
+                }
+              });
+            });
+      const result = await queryJustWatchAvailability({
+        title: String(input.title || "").slice(0, 200),
+        imdbId: String(input.imdbId || "").slice(0, 32),
+        tmdbId: String(input.tmdbId || "").slice(0, 32),
+        year: input.year,
+        type: input.type,
+        country: input.country || "IN"
+      });
+      response.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=600"
+      });
+      response.end(JSON.stringify(result));
+      return;
+    }
+    if (requestUrl.pathname === "/api/ia-subtitle") {
+      response.setHeader("Access-Control-Allow-Origin", "*");
+      try {
+        const { vtt } = await fetchArchiveSubtitleVtt(
+          requestUrl.searchParams.get("id"),
+          requestUrl.searchParams.get("file")
+        );
+        response.writeHead(200, {
+          "Content-Type": "text/vtt; charset=utf-8",
+          "Cache-Control": "public, max-age=86400"
+        });
+        response.end(vtt);
+      } catch (error) {
+        response.writeHead(Number(error?.statusCode || 502), {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store"
+        });
+        response.end(JSON.stringify({ error: error?.message || "Subtitle unavailable" }));
+      }
+      return;
+    }
     if (requestUrl.pathname.startsWith("/api/debrid/")) {
       await debridApiBridgeHandler(request, response);
       return;

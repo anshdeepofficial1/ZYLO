@@ -4,7 +4,13 @@ import { watchProgressCardKey } from "../../../domain/model/watchProgress.js";
 import { Router } from "../../navigation/router.js";
 import { AuthManager } from "../../../core/auth/authManager.js";
 import { AuthState } from "../../../core/auth/authState.js";
-import { guestProfilePresentation, loadGuestHomeRows } from "./guestHomeData.js";
+import {
+  buildClassicsRow,
+  guestProfilePresentation,
+  loadGuestHomeRows,
+  readGuestHomeCache
+} from "./guestHomeData.js";
+import { GuestDetailOverlay } from "./guestDetailOverlay.js";
 import { ensureSpatialFocusVisible, ScreenUtils } from "../../navigation/screen.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
 import { catalogRepository } from "../../../data/repository/catalogRepository.js";
@@ -9009,42 +9015,178 @@ export const HomeScreen = {
 
   // Signed-out browsing uses the actual Home route, shell, hero and card renderers.
   // It does not initialize profile stores, sync, addons, or playback.
+  ensureGuestDetailOverlay() {
+    if (!this.guestDetailOverlay) {
+      this.guestDetailOverlay = new GuestDetailOverlay();
+    }
+    return this.guestDetailOverlay;
+  },
+
+  findGuestItemById(id) {
+    const wanted = String(id || "");
+    if (!wanted) return null;
+    for (const row of this.guestHomeRows || []) {
+      const items = row?.result?.data?.items || [];
+      const match = items.find((item) => String(item?.id || "") === wanted);
+      if (match) return match;
+    }
+    return null;
+  },
+
+  openGuestDetail(itemOrId, options = {}) {
+    const item =
+      typeof itemOrId === "string" ? this.findGuestItemById(itemOrId) : itemOrId;
+    if (!item) return;
+    this.ensureGuestDetailOverlay().open(item, options);
+  },
+
   async mountGuestHome() {
     this.guestHomeActive = true;
     this.homeLoadToken = (this.homeLoadToken || 0) + 1;
     this.hasLoadedOnce = false;
-    this.guestHomeRows = [];
     this.guestHomeSearch = false;
     this.guestHomeQuery = "";
-    this.guestHomeStatus = "Loading movies…";
+    this.guestSearchDraft = "";
+    this.guestHomeLoading = true;
+    const cached = readGuestHomeCache();
+    this.guestHomeRows = cached?.rows?.length ? cached.rows : [];
+    this.guestHomeStatus = cached?.stale
+      ? "Showing saved picks while refreshing…"
+      : cached?.rows?.length
+        ? ""
+        : "Loading movies…";
     this.renderGuestHome();
-    void this.reloadGuestHome();
+    void this.reloadGuestHome("", { keepRows: true });
   },
 
-  async reloadGuestHome(query = this.guestHomeQuery || "") {
+  async reloadGuestHome(query = this.guestHomeQuery || "", options = {}) {
     this.guestHomeController?.abort();
     const controller = new AbortController();
     this.guestHomeController = controller;
-    this.guestHomeQuery = query;
-    this.guestHomeStatus = query ? "Searching…" : "Loading movies…";
-    this.guestHomeRows = [];
-    this.renderGuestHome();
-    try {
-      const rows = await loadGuestHomeRows({ signal: controller.signal, query });
-      if (controller.signal.aborted || !this.guestHomeActive) return;
-      this.guestHomeRows = rows;
-      this.guestHomeStatus = rows.some(row => row.result.data.items.length) ? "" : "No movies found.";
-    } catch {
-      if (controller.signal.aborted || !this.guestHomeActive) return;
-      this.guestHomeStatus = "Catalog unavailable. Try again.";
+    const cleanQuery = String(query || "").trim();
+    this.guestHomeQuery = cleanQuery;
+    this.guestHomeLoading = true;
+
+    if (cleanQuery) {
+      this.guestHomeRows = [];
+      this.guestHomeStatus = "Searching…";
+    } else if (!options.keepRows) {
+      const cached = readGuestHomeCache();
+      if (cached?.rows?.length) {
+        this.guestHomeRows = cached.rows;
+        this.guestHomeStatus = "";
+      } else if (!this.guestHomeRows.length) {
+        this.guestHomeStatus = "Loading movies…";
+      }
     }
-    this.renderGuestHome();
+    this.scheduleGuestHomeRender(0);
+
+    const token = (this.guestHomeReloadToken = (this.guestHomeReloadToken || 0) + 1);
+    const stillCurrent = () =>
+      token === this.guestHomeReloadToken && !controller.signal.aborted && this.guestHomeActive;
+    let paintedRows = 0;
+
+    try {
+      const rows = await loadGuestHomeRows({
+        signal: controller.signal,
+        query: cleanQuery,
+        onRow: (row) => {
+          if (!stillCurrent()) return;
+          if (cleanQuery) {
+            this.guestHomeRows = [row];
+          } else {
+            const existingIndex = this.guestHomeRows.findIndex(
+              (entry) =>
+                entry.addonId === row.addonId &&
+                entry.catalogId === row.catalogId &&
+                entry.type === row.type
+            );
+            this.guestHomeRows =
+              existingIndex >= 0
+                ? this.guestHomeRows.map((entry, index) =>
+                    index === existingIndex ? row : entry
+                  )
+                : [...this.guestHomeRows, row];
+          }
+          paintedRows += 1;
+          this.guestHomeStatus = "";
+          this.scheduleGuestHomeRender(paintedRows === 1 ? 0 : 48);
+        }
+      });
+      if (!stillCurrent()) return;
+      this.guestHomeRows = rows;
+      this.guestHomeLoading = false;
+      this.guestHomeStatus = rows.some((row) => row?.result?.data?.items?.length)
+        ? ""
+        : cleanQuery
+          ? "No movies found."
+          : "";
+    } catch {
+      if (!stillCurrent()) return;
+      this.guestHomeLoading = false;
+      // The page never dead-ends: keep whatever is already on screen, or fall
+      // back to the always-available public-domain classics.
+      if (!this.guestHomeRows.length) {
+        if (cleanQuery) {
+          this.guestHomeStatus = "Search is unavailable right now. Check your connection and try again.";
+        } else {
+          const fallback = buildClassicsRow(14);
+          this.guestHomeRows = fallback ? [fallback] : [];
+          this.guestHomeStatus = fallback
+            ? "Showing offline picks while the rest of the catalogue reconnects."
+            : "Loading movies…";
+        }
+      } else if (cleanQuery) {
+        this.guestHomeStatus = "Search is unavailable right now. Check your connection and try again.";
+      }
+    }
+    this.scheduleGuestHomeRender(0);
+  },
+
+  scheduleGuestHomeRender(delay = 0) {
+    if (!this.guestHomeActive) return;
+    if (this.guestHomeRenderTimer) {
+      if (delay > 0) return;
+      clearTimeout(this.guestHomeRenderTimer);
+      this.guestHomeRenderTimer = 0;
+    }
+    this.guestHomeRenderTimer = setTimeout(() => {
+      this.guestHomeRenderTimer = 0;
+      this.renderGuestHome();
+    }, Math.max(0, delay));
+  },
+
+  guestHomeSkeletonMarkup() {
+    return `
+      <div class="guest-skeleton" aria-hidden="true">
+        <div class="guest-skeleton-hero"></div>
+        <div class="guest-skeleton-row">
+          ${Array.from({ length: 7 }, () => '<div class="guest-skeleton-card"></div>').join("")}
+        </div>
+        <div class="guest-skeleton-row">
+          ${Array.from({ length: 7 }, () => '<div class="guest-skeleton-card"></div>').join("")}
+        </div>
+      </div>`;
   },
 
   renderGuestHome() {
     if (!this.guestHomeActive || !this.container) return;
     const rows = this.guestHomeRows || [];
-    const heroItem = this.guestHomeSearch ? null : rows.flatMap(row => row.result.data.items).find(item => item.background) || null;
+    const searchMode = Boolean(this.guestHomeSearch);
+    const heroItem = searchMode
+      ? null
+      : rows.flatMap((row) => row.result.data.items).find((item) => item?.background) ||
+        rows.flatMap((row) => row.result.data.items)[0] ||
+        null;
+    const previousMain = this.container.querySelector(".home-main");
+    const previousScrollTop = previousMain ? previousMain.scrollTop : 0;
+    const previousInput = this.container.querySelector("[data-guest-search] input");
+    const searchHadFocus = Boolean(previousInput && document.activeElement === previousInput);
+    const caretPosition = searchHadFocus ? previousInput.selectionStart : null;
+    const sameView =
+      this.guestHomeRenderedSearch === searchMode &&
+      this.guestHomeRenderedQuery === (this.guestHomeQuery || "");
+
     const { markup } = renderModernHomeLayout({
       rows,
       heroItem,
@@ -9065,55 +9207,161 @@ export const HomeScreen = {
       escapeHtml,
       escapeAttribute
     });
-    const navigation = renderDesktopNavigation({ selectedRoute: this.guestHomeSearch ? "search" : "home", profile: guestProfilePresentation() });
+
+    const navigation = renderDesktopNavigation({
+      selectedRoute: searchMode ? "search" : "home",
+      profile: guestProfilePresentation()
+    });
+    const hasRows = rows.some((row) => row?.result?.data?.items?.length);
+    const showSkeleton = !searchMode && !hasRows && this.guestHomeLoading;
+    const showEmptySearch =
+      searchMode &&
+      !hasRows &&
+      !this.guestHomeLoading &&
+      Boolean(this.guestHomeQuery || "");
+
+    const statusMarkup = this.guestHomeStatus
+      ? `<div class="guest-status" role="status">${escapeHtml(this.guestHomeStatus)}</div>`
+      : "";
+    const searchMarkup = searchMode
+      ? `<form class="guest-search" data-guest-search role="search">
+          <span class="guest-search-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          </span>
+          <input type="search" name="q" aria-label="Search movies" placeholder="Search movies, classics, public-domain films…" value="${escapeAttribute(this.guestSearchDraft || "")}" autocomplete="off" enterkeyhint="search" />
+          <button type="submit">Search</button>
+        </form>`
+      : "";
+    const initialSearchPrompt =
+      searchMode && !this.guestHomeQuery
+        ? `<div class="guest-search-prompt">
+            <h2>Find something to watch</h2>
+            <p>Search millions of movies by title. Public-domain classics play instantly for free.</p>
+            <div class="guest-search-chips">
+              ${["His Girl Friday", "Night of the Living Dead", "Plan 9 from Outer Space", "The General", "Nosferatu", "Free Guy"]
+                .map((term) => `<button type="button" data-guest-suggestion="${escapeAttribute(term)}">${escapeHtml(term)}</button>`)
+                .join("")}
+            </div>
+          </div>`
+        : "";
+
     this.container.innerHTML = `
-      <div class="home-shell home-screen-shell home-layout-modern desktop-navigation-enabled${heroItem ? "" : " home-hero-disabled"}" style="${escapeAttribute(buildModernHomeSizingStyle({}))}">
+      <div class="home-shell home-screen-shell home-layout-modern desktop-navigation-enabled home-guest-shell${heroItem ? "" : " home-hero-disabled"}" style="${escapeAttribute(buildModernHomeSizingStyle({}))}">
         ${navigation}
         <main class="home-main home-screen-main">
-          <div class="home-route-content">
-            ${this.guestHomeSearch ? `<form class="home-guest-search" data-guest-search><input type="search" aria-label="Search movies" placeholder="Search movies" value="${escapeAttribute(this.guestHomeQuery || "")}"><button type="submit">Search</button></form>` : ""}
-            ${this.guestHomeStatus ? `<div class="home-guest-status" role="status">${escapeHtml(this.guestHomeStatus)}${this.guestHomeStatus.includes("unavailable") ? ' <button type="button" data-guest-retry>Retry</button>' : ""}</div>` : ""}
+          <div class="home-route-content guest-home-content">
+            ${searchMarkup}
+            ${statusMarkup}
+            ${initialSearchPrompt}
+            ${showSkeleton ? this.guestHomeSkeletonMarkup() : ""}
+            ${showEmptySearch ? `<div class="guest-empty"><strong>No movies found</strong><span>Try a different spelling or a shorter title.</span></div>` : ""}
             ${markup}
           </div>
         </main>
       </div>`;
-    bindDesktopNavigationEvents(this.container, route => {
+
+    this.guestHomeRenderedSearch = searchMode;
+    this.guestHomeRenderedQuery = this.guestHomeQuery || "";
+
+    const nextMain = this.container.querySelector(".home-main");
+    if (nextMain && sameView && previousScrollTop > 0) {
+      nextMain.scrollTop = previousScrollTop;
+    }
+    const nextInput = this.container.querySelector("[data-guest-search] input");
+    if (nextInput) {
+      nextInput.addEventListener("input", () => {
+        this.guestSearchDraft = nextInput.value;
+      });
+      if (searchHadFocus) {
+        nextInput.focus({ preventScroll: true });
+        if (caretPosition != null) {
+          try {
+            nextInput.setSelectionRange(caretPosition, caretPosition);
+          } catch {}
+        }
+      } else if (searchMode && !this.guestHomeQuery) {
+        nextInput.focus({ preventScroll: true });
+      }
+    }
+
+    bindDesktopNavigationEvents(this.container, (route) => {
       if (route === "home" || route === "search") {
         const search = route === "search";
         if (this.guestHomeSearch !== search) {
           this.guestHomeSearch = search;
+          this.guestSearchDraft = "";
           void this.reloadGuestHome("");
+        } else if (search) {
+          this.container.querySelector("[data-guest-search] input")?.focus();
         }
-        if (search) this.container.querySelector("[data-guest-search] input")?.focus();
         return;
       }
       void Router.navigate("authSignIn");
     });
-    this.container.querySelector("[data-guest-search]")?.addEventListener("submit", event => {
+
+    this.container.querySelector("[data-guest-search]")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      void this.reloadGuestHome(event.currentTarget.querySelector("input").value.trim());
+      const value = String(
+        event.currentTarget.querySelector("input")?.value ?? this.guestSearchDraft ?? ""
+      ).trim();
+      this.guestSearchDraft = value;
+      if (!value) {
+        this.guestHomeQuery = "";
+        this.guestHomeRows = [];
+        this.guestHomeStatus = "";
+        this.guestHomeLoading = false;
+        this.renderGuestHome();
+        return;
+      }
+      void this.reloadGuestHome(value);
     });
-    this.container.querySelector("[data-guest-retry]")?.addEventListener("click", () => void this.reloadGuestHome());
-    const openMetadata = id => {
-      const match = /^tmdb:(\d+)$/.exec(String(id || ""));
-      if (match) window.open("https://www.themoviedb.org/movie/" + match[1], "_blank", "noopener,noreferrer");
-    };
-    this.container.querySelectorAll(".home-content-card[data-item-id]").forEach(card => {
-      card.setAttribute("role", "link");
-      card.addEventListener("click", () => openMetadata(card.dataset.itemId));
-      card.addEventListener("keydown", event => {
-        if(event.key === "Enter" || event.key === " ") { event.preventDefault(); openMetadata(card.dataset.itemId); }
+    this.container.querySelectorAll("[data-guest-suggestion]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const term = String(chip.getAttribute("data-guest-suggestion") || "").trim();
+        if (!term) return;
+        this.guestSearchDraft = term;
+        const input = this.container.querySelector("[data-guest-search] input");
+        if (input) input.value = term;
+        void this.reloadGuestHome(term);
       });
     });
+
+    this.container.querySelectorAll(".home-content-card[data-item-id]").forEach((card) => {
+      const itemId = card.dataset.itemId;
+      card.setAttribute("tabindex", "0");
+      card.addEventListener("click", (event) => {
+        event.preventDefault();
+        this.openGuestDetail(itemId);
+      });
+      card.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          this.openGuestDetail(itemId);
+        }
+      });
+    });
+
     if (heroItem) {
       const copy = this.container.querySelector(".home-hero-copy");
       if (copy) {
+        const actions = document.createElement("div");
+        actions.className = "guest-hero-actions";
         const details = document.createElement("button");
         details.type = "button";
-        details.className = "desktop-hero-details-button";
-        details.textContent = "View Details";
-        details.addEventListener("click", () => openMetadata(heroItem.id));
-        copy.append(details);
+        details.className = "guest-hero-btn guest-hero-btn-details";
+        details.textContent = "More Info";
+        details.addEventListener("click", () => this.openGuestDetail(heroItem));
+        const play = document.createElement("button");
+        play.type = "button";
+        play.className = "guest-hero-btn guest-hero-btn-play";
+        play.innerHTML =
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Play</span>';
+        play.hidden = heroItem.source !== "internet-archive" && !String(heroItem.id || "").startsWith("ia:");
+        play.addEventListener("click", () =>
+          this.openGuestDetail(heroItem, { autoPlay: true })
+        );
+        actions.append(play, details);
+        copy.append(actions);
       }
     }
   },
@@ -13339,8 +13587,21 @@ export const HomeScreen = {
     if (this.guestHomeActive) {
       this.guestHomeController?.abort();
       this.guestHomeController = null;
+      if (this.guestHomeRenderTimer) {
+        clearTimeout(this.guestHomeRenderTimer);
+        this.guestHomeRenderTimer = 0;
+      }
+      this.guestHomeReloadToken = (this.guestHomeReloadToken || 0) + 1;
+      this.guestDetailOverlay?.destroy?.();
+      this.guestDetailOverlay = null;
       this.guestHomeActive = false;
+      this.guestHomeLoading = false;
       this.guestHomeRows = [];
+      this.guestHomeSearch = false;
+      this.guestHomeQuery = "";
+      this.guestSearchDraft = "";
+      this.guestHomeRenderedSearch = null;
+      this.guestHomeRenderedQuery = null;
       this.container?.replaceChildren();
       ScreenUtils.hide(this.container);
       return;

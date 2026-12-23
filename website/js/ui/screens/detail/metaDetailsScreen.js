@@ -1,6 +1,9 @@
 import { renderFilenamePlaybackBadge } from "../../components/filenamePlaybackBadge.js";
 import { filterFilenameStreams } from "../../../core/streams/filenameStreamPolicy.js";
 import {
+  availabilityInputFromItem, availabilityPresentation, checkOttAvailability, getCachedOttAvailability
+} from "../../../core/availability/ottAvailabilityClient.js";
+import {
   StartupLoadingOverlay,
   usesUnifiedStartup
 } from "../../components/startupLoadingOverlay.js";
@@ -3353,7 +3356,22 @@ export const MetaDetailsScreen = {
   // found, so the screen it falls back to does not fetch them a second time.
   async openStreamRoute(params, options) {
     params = { ...params, castItems: this.castItems || [] };
-    const settings = PlayerSettingsStore.get();
+    const browser = Platform.isBrowser();
+    const savedSettings = PlayerSettingsStore.get();
+    const settings = browser && !isAutoPlayEffectivelyEnabled(savedSettings)
+      ? { ...savedSettings, streamAutoPlayMode: "FIRST_STREAM" }
+      : savedSettings;
+    if (browser) {
+      const detailToken = this.detailLoadToken;
+      const availability = await checkOttAvailability(this.playbackAvailabilityInput(this.meta), { timeoutMs: 4500 });
+      if (detailToken !== this.detailLoadToken || Router.getCurrent() !== "detail") return false;
+      if (availability.status !== "digital") {
+        const notice = availabilityPresentation(availability);
+        this.cancelRouteHandoff();
+        this.showPlaybackNotice(notice.label, notice.note);
+        return false;
+      }
+    }
     // "Choose stream" is an explicit request for the picker, and so is a route
     // that asked for manual selection.
     if (!isAutoPlayEffectivelyEnabled(settings) || params?.manualSelection) {
@@ -3413,7 +3431,14 @@ export const MetaDetailsScreen = {
       this.releaseRouteHandoff();
       return false;
     }
-    if (!resolution.selected) StartupLoadingOverlay.finish();
+    if (!resolution.selected) {
+      if (browser) {
+        this.cancelRouteHandoff();
+        this.showPlaybackNotice("No playable source found", "No eligible stream was found for this title.");
+        return false;
+      }
+      StartupLoadingOverlay.finish();
+    }
     return Router.navigate(
       "stream",
       {
@@ -4211,6 +4236,42 @@ export const MetaDetailsScreen = {
     }
   },
 
+  playbackAvailabilityInput(meta = {}) {
+    return availabilityInputFromItem(meta || {}, {
+      title: meta?.name || this.params?.fallbackTitle || "",
+      imdbId: resolveMetaImdbId(meta, this.params),
+      tmdbId: resolveMetaTmdbId(meta, this.params),
+      type: isSeriesDetailMeta(meta, this.episodes) ? "series" : "movie"
+    });
+  },
+
+  showPlaybackNotice(title, subtitle) {
+    if (Router.getCurrent() !== "detail") return;
+    this.destroyDetailHoldDialog();
+    this.detailHoldDialog = new NuvioDialog({
+      title, subtitle,
+      buttons: [{ label: "OK", onAction: () => this.destroyDetailHoldDialog() }],
+      onDismiss: () => { this.detailHoldDialog = null; }
+    }).mount(document.body);
+  },
+
+  updatePlaybackVisibility(meta) {
+    if (!Platform.isBrowser() || !this.container) return;
+    const input = this.playbackAvailabilityInput(meta);
+    const cached = getCachedOttAvailability(input);
+    const detailToken = this.detailLoadToken;
+    const container = this.container;
+    const update = (availability) => {
+      container.classList.toggle("zylo-playback-unverified", availability?.status !== "digital");
+    };
+    update(cached);
+    if (!cached) {
+      void checkOttAvailability(input, { timeoutMs: 4500 }).then((availability) => {
+        if (detailToken === this.detailLoadToken && Router.getCurrent() === "detail") update(availability);
+      });
+    }
+  },
+
   render(meta, focusRestore = undefined) {
     if (this.routeHandoffPending) {
       this.renderRouteHandoff();
@@ -4229,6 +4290,7 @@ export const MetaDetailsScreen = {
     } else if (!this.pendingFocusRestore) {
       this.pendingFocusRestore = this.captureDetailFocus();
     }
+    this.updatePlaybackVisibility(meta);
     const isSeries = isSeriesDetailMeta(meta, this.episodes);
     if (isSeries) {
       this.renderSeriesLayout(meta);

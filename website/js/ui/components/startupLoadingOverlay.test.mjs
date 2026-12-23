@@ -234,12 +234,14 @@ test("manual selection releases the attempt overlay before opening the stream li
     let finished = 0;
     let navigated = 0;
     const open = new Function(
+      "Platform",
       "PlayerSettingsStore",
       "isAutoPlayEffectivelyEnabled",
       "StartupLoadingOverlay",
       "Router",
       "return ({" + method + "}).openStreamRoute"
     )(
+      { isBrowser: () => false },
       { get: () => ({}) },
       () => !manualMode,
       {
