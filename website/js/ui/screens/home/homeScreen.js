@@ -5,7 +5,7 @@ import { Router } from "../../navigation/router.js";
 import { AuthManager } from "../../../core/auth/authManager.js";
 import { AuthState } from "../../../core/auth/authState.js";
 import {
-  buildClassicsRow,
+  buildFallbackGuestHomeRows,
   guestProfilePresentation,
   loadGuestHomeRows,
   readGuestHomeCache
@@ -9033,11 +9033,11 @@ export const HomeScreen = {
     return null;
   },
 
-  openGuestDetail(itemOrId, options = {}) {
+  openGuestDetail(itemOrId) {
     const item =
       typeof itemOrId === "string" ? this.findGuestItemById(itemOrId) : itemOrId;
     if (!item) return;
-    this.ensureGuestDetailOverlay().open(item, options);
+    this.ensureGuestDetailOverlay().open(item);
   },
 
   async mountGuestHome() {
@@ -9049,12 +9049,8 @@ export const HomeScreen = {
     this.guestSearchDraft = "";
     this.guestHomeLoading = true;
     const cached = readGuestHomeCache();
-    this.guestHomeRows = cached?.rows?.length ? cached.rows : [];
-    this.guestHomeStatus = cached?.stale
-      ? "Showing saved picks while refreshing…"
-      : cached?.rows?.length
-        ? ""
-        : "Loading movies…";
+    this.guestHomeRows = cached?.rows?.length ? cached.rows : buildFallbackGuestHomeRows();
+    this.guestHomeStatus = cached?.stale ? "Showing saved picks while refreshing…" : "";
     this.renderGuestHome();
     void this.reloadGuestHome("", { keepRows: true });
   },
@@ -9076,7 +9072,8 @@ export const HomeScreen = {
         this.guestHomeRows = cached.rows;
         this.guestHomeStatus = "";
       } else if (!this.guestHomeRows.length) {
-        this.guestHomeStatus = "Loading movies…";
+        this.guestHomeRows = buildFallbackGuestHomeRows();
+        this.guestHomeStatus = "";
       }
     }
     this.scheduleGuestHomeRender(0);
@@ -9092,22 +9089,11 @@ export const HomeScreen = {
         query: cleanQuery,
         onRow: (row) => {
           if (!stillCurrent()) return;
-          if (cleanQuery) {
-            this.guestHomeRows = [row];
-          } else {
-            const existingIndex = this.guestHomeRows.findIndex(
-              (entry) =>
-                entry.addonId === row.addonId &&
-                entry.catalogId === row.catalogId &&
-                entry.type === row.type
-            );
-            this.guestHomeRows =
-              existingIndex >= 0
-                ? this.guestHomeRows.map((entry, index) =>
-                    index === existingIndex ? row : entry
-                  )
-                : [...this.guestHomeRows, row];
-          }
+           const existingIndex = this.guestHomeRows.findIndex(
+             (entry) => entry.catalogId === row.catalogId
+           );
+           if (existingIndex < 0) this.guestHomeRows.push(row);
+           else this.guestHomeRows[existingIndex] = row;
           paintedRows += 1;
           this.guestHomeStatus = "";
           this.scheduleGuestHomeRender(paintedRows === 1 ? 0 : 48);
@@ -9119,22 +9105,17 @@ export const HomeScreen = {
       this.guestHomeStatus = rows.some((row) => row?.result?.data?.items?.length)
         ? ""
         : cleanQuery
-          ? "No movies found."
+          ? "No titles found."
           : "";
     } catch {
       if (!stillCurrent()) return;
       this.guestHomeLoading = false;
-      // The page never dead-ends: keep whatever is already on screen, or fall
-      // back to the always-available public-domain classics.
       if (!this.guestHomeRows.length) {
         if (cleanQuery) {
           this.guestHomeStatus = "Search is unavailable right now. Check your connection and try again.";
         } else {
-          const fallback = buildClassicsRow(14);
-          this.guestHomeRows = fallback ? [fallback] : [];
-          this.guestHomeStatus = fallback
-            ? "Showing offline picks while the rest of the catalogue reconnects."
-            : "Loading movies…";
+          this.guestHomeRows = buildFallbackGuestHomeRows();
+          this.guestHomeStatus = "";
         }
       } else if (cleanQuery) {
         this.guestHomeStatus = "Search is unavailable right now. Check your connection and try again.";
@@ -9228,7 +9209,7 @@ export const HomeScreen = {
           <span class="guest-search-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
           </span>
-          <input type="search" name="q" aria-label="Search movies" placeholder="Search movies, classics, public-domain films…" value="${escapeAttribute(this.guestSearchDraft || "")}" autocomplete="off" enterkeyhint="search" />
+           <input type="search" name="q" aria-label="Search movies and series" placeholder="Search movies and series…" value="${escapeAttribute(this.guestSearchDraft || "")}" autocomplete="off" enterkeyhint="search" />
           <button type="submit">Search</button>
         </form>`
       : "";
@@ -9236,9 +9217,9 @@ export const HomeScreen = {
       searchMode && !this.guestHomeQuery
         ? `<div class="guest-search-prompt">
             <h2>Find something to watch</h2>
-            <p>Search millions of movies by title. Public-domain classics play instantly for free.</p>
+            <p>Search movies and series to see where they’re streaming.</p>
             <div class="guest-search-chips">
-              ${["His Girl Friday", "Night of the Living Dead", "Plan 9 from Outer Space", "The General", "Nosferatu", "Free Guy"]
+              ${["Dune: Part Two", "Severance", "Stranger Things", "The Family Man", "Arcane", "Free Guy"]
                 .map((term) => `<button type="button" data-guest-suggestion="${escapeAttribute(term)}">${escapeHtml(term)}</button>`)
                 .join("")}
             </div>
@@ -9254,7 +9235,7 @@ export const HomeScreen = {
             ${statusMarkup}
             ${initialSearchPrompt}
             ${showSkeleton ? this.guestHomeSkeletonMarkup() : ""}
-            ${showEmptySearch ? `<div class="guest-empty"><strong>No movies found</strong><span>Try a different spelling or a shorter title.</span></div>` : ""}
+            ${showEmptySearch ? `<div class="guest-empty"><strong>No titles found</strong><span>Try a different spelling or a shorter title.</span></div>` : ""}
             ${markup}
           </div>
         </main>
@@ -9351,16 +9332,7 @@ export const HomeScreen = {
         details.className = "guest-hero-btn guest-hero-btn-details";
         details.textContent = "More Info";
         details.addEventListener("click", () => this.openGuestDetail(heroItem));
-        const play = document.createElement("button");
-        play.type = "button";
-        play.className = "guest-hero-btn guest-hero-btn-play";
-        play.innerHTML =
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span>Play</span>';
-        play.hidden = heroItem.source !== "internet-archive" && !String(heroItem.id || "").startsWith("ia:");
-        play.addEventListener("click", () =>
-          this.openGuestDetail(heroItem, { autoPlay: true })
-        );
-        actions.append(play, details);
+        actions.append(details);
         copy.append(actions);
       }
     }

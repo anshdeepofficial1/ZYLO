@@ -54,9 +54,10 @@ export function filterFilenameStreams(streams = [], settings = {}, capabilities 
 
 export function isTheatricalPrint(stream) {
   const quality = /\b(?:hd[ ._-]?)?(?:cam(?:rip)?|ts|tc|scr)\b|\b(?:tele[ ._-]?(?:sync|cine)|(?:dvd|web)[ ._-]?scr(?:eener)?|screener|theatrical[ ._-]?(?:only|print))\b/i;
+  if (quality.test(String(stream?.quality || ""))) return true;
   return [
-    stream?.quality, stream?.name, stream?.title, stream?.description,
+    stream?.name, stream?.title, stream?.description,
     stream?.behaviorHints?.filename, stream?.debridCacheStatus?.cachedName,
     stream?.resolve?.filename, stream?.resolve?.torrentName, stream?.raw?.parsed?.quality
-  ].some((value) => quality.test(String(value || "")));
+  ].some((value) => quality.test(String(value || "").replace(/\.ts\b(?=$|[\s,;)])/gi, "")));
 }

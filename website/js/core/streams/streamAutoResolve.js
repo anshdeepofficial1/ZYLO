@@ -158,6 +158,7 @@ export async function resolveAutoPlayStream({
   now = () => Date.now(),
   deadlineAt = streamSelectionDeadline(settings.streamAutoPlayTimeoutSeconds ?? 2147483647),
   returnOnFirstMatch = false,
+  fallbackFromRegex = false,
   verifySelection = null,
   signal = null
 } = {}) {
@@ -246,13 +247,13 @@ export async function resolveAutoPlayStream({
     return verification;
   };
 
-  const choose = ({ allowOther = false } = {}) => {
+  const choose = ({ allowOther = false, mode = settings.streamAutoPlayMode } = {}) => {
     const candidate = selectAutoPlayStream(streams, {
       reusableStream,
       filenameStreamDisplayMode: settings.filenameStreamDisplayMode,
       filenameStreamFilter: settings.filenameStreamFilter,
       filenameTranscodeFilter: settings.filenameTranscodeFilter,
-      mode: settings.streamAutoPlayMode,
+      mode,
       hdrPreference: resolveHdrPreference(settings),
       source: settings.streamAutoPlaySource,
       regexPattern: settings.streamAutoPlayRegex,
@@ -378,7 +379,9 @@ export async function resolveAutoPlayStream({
 
   if (!selected && !verifySelection) {
     // The list is complete now, so the grace period no longer applies.
-    const candidate = choose({ allowOther: true });
+    const canFallBack = fallbackFromRegex && settings.streamAutoPlayMode === "REGEX_MATCH";
+    const candidate = choose({ allowOther: true }) ||
+      (canFallBack ? choose({ allowOther: true, mode: "FIRST_STREAM" }) : null);
     if (candidate?.id) selected = candidate;
   }
 

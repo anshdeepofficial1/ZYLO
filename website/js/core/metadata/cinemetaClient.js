@@ -160,6 +160,36 @@ export function mapCinemetaCatalog(payload, { type = "movie", limit = 0 } = {}) 
   return items;
 }
 
+const FALLBACK_CATALOG = {
+  movie: [
+    ["tt15239678", "Dune: Part Two", 2024],
+    ["tt15398776", "Oppenheimer", 2023],
+    ["tt6264654", "Free Guy", 2021],
+    ["tt6718170", "The Super Mario Bros. Movie", 2023],
+    ["tt9362722", "Spider-Man: Across the Spider-Verse", 2023],
+    ["tt15428134", "Dunki", 2023],
+    ["tt8178634", "RRR", 2022],
+    ["tt1262426", "Wicked", 2024]
+  ],
+  series: [
+    ["tt3581920", "The Last of Us", 2023],
+    ["tt11280740", "Severance", 2022],
+    ["tt4236770", "Yellowstone", 2018],
+    ["tt0903747", "Breaking Bad", 2008],
+    ["tt4574334", "Stranger Things", 2016],
+    ["tt11126994", "Arcane", 2021],
+    ["tt2788316", "Shōgun", 2024],
+    ["tt9544034", "The Family Man", 2019]
+  ]
+};
+
+export function fallbackCinemetaItems(type, query = "") {
+  const term = query.trim().toLowerCase();
+  return (FALLBACK_CATALOG[type] || [])
+    .filter(([, title]) => title.toLowerCase().includes(term))
+    .map(([id, name, year]) => mapCinemetaMeta({ id, name, year, type }));
+}
+
 export function buildCinemetaCatalogUrl({ type = "movie", catalogId = "top", genre = "", skip = 0 } = {}) {
   const safeType = type === "series" ? "series" : "movie";
   const safeCatalogId = /^[a-z0-9_-]+$/i.test(String(catalogId)) ? String(catalogId) : "top";

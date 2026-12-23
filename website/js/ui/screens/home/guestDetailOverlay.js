@@ -4,8 +4,6 @@ import {
   checkOttAvailability,
   officialWatchLinks
 } from "../../../core/availability/ottAvailabilityClient.js";
-import { resolveInternetArchiveStreams } from "../../../data/repository/internetArchiveStreams.js";
-import { GuestPlayer } from "./guestPlayer.js";
 import { loadGuestDetail } from "./guestHomeData.js";
 
 function escapeHtml(value = "") {
@@ -15,10 +13,6 @@ function escapeHtml(value = "") {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function isArchiveItem(item = {}) {
-  return item?.source === "internet-archive" || String(item?.id || "").startsWith("ia:");
 }
 
 function yearOf(entity = {}) {
@@ -46,16 +40,12 @@ function metaTokens(entity = {}) {
 function renderIcon(name) {
   const paths = {
     close: '<path d="M18.3 5.71 12 12l6.3 6.29-1.42 1.42L10.59 13.4 4.3 19.7 2.88 18.3 9.17 12 2.88 5.7 4.3 4.29l6.29 6.3 6.3-6.3z"/>',
-    play: '<path d="M8 5v14l11-7z"/>',
-    external: '<path d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zM19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7z"/>',
-    archive: '<path d="M4 4h16v4H4V4zm1 6h14v10H5V10zm4 2v2h6v-2H9z"/>'
+    external: '<path d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zM19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7z"/>'
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[name] || ""}</svg>`;
 }
 
-// Guest title sheet. Renders instantly from the catalogue item, then enriches
-// from Cinemeta / Internet Archive, checks OTT availability, and only offers
-// Play when a legal direct stream is actually ready.
+// The guest sheet displays metadata and official watch links.
 export class GuestDetailOverlay {
   constructor({ onClosed } = {}) {
     this.onClosed = typeof onClosed === "function" ? onClosed : null;
@@ -63,17 +53,12 @@ export class GuestDetailOverlay {
     this.item = null;
     this.meta = null;
     this.availability = null;
-    this.stream = null;
-    this.streamState = "idle";
     this.availabilityState = "loading";
-    this.playerHost = null;
-    this.player = null;
     this.abortController = null;
     this.returnFocus = null;
     this.boundKeyDown = (event) => {
       if (!this.root) return;
       if (event.key === "Escape") {
-        if (this.player?.isOpen) return;
         event.preventDefault();
         this.close();
       }
@@ -101,9 +86,6 @@ export class GuestDetailOverlay {
               <div class="gd-meta" data-gd-meta></div>
               <div class="gd-badges" data-gd-badges></div>
               <div class="gd-actions" data-gd-actions>
-                <button class="gd-play-btn" type="button" data-gd-play disabled>
-                  ${renderIcon("play")}<span data-gd-play-label>Checking availability…</span>
-                </button>
                 <div class="gd-links" data-gd-links></div>
               </div>
               <div class="gd-notice" data-gd-notice></div>
@@ -113,7 +95,7 @@ export class GuestDetailOverlay {
         <div class="gd-content">
           <p class="gd-overview" data-gd-overview></p>
           <div class="gd-facts" data-gd-facts></div>
-          <div class="gd-source-note" data-gd-source-note></div>
+          <p class="gd-source-note">Streaming availability is checked via JustWatch.</p>
         </div>
       </section>
     `;
@@ -123,41 +105,18 @@ export class GuestDetailOverlay {
       if (event.target.closest?.("[data-gd-close]")) {
         event.preventDefault();
         this.close();
-        return;
-      }
-      if (event.target.closest?.("[data-gd-play]")) {
-        event.preventDefault();
-        this.startPlayback();
       }
     });
     return root;
   }
 
-  ensurePlayerHost() {
-    if (this.playerHost) return this.playerHost;
-    const host = document.createElement("div");
-    host.className = "gp-layer-host";
-    host.setAttribute("data-guest-player", "");
-    document.body.appendChild(host);
-    this.playerHost = host;
-    this.player = new GuestPlayer(host, {
-      onClose: () => {
-        host.hidden = true;
-      }
-    });
-    return host;
-  }
-
-  open(item = {}, options = {}) {
+  open(item = {}) {
     if (!item || !item.id) return;
     this.returnFocus = document.activeElement;
     this.item = item;
     this.meta = { ...item };
     this.availability = null;
     this.availabilityState = "loading";
-    this.stream = null;
-    this.streamState = "idle";
-    this.autoPlay = Boolean(options?.autoPlay);
     this.abortController?.abort();
     const controller = new AbortController();
     this.abortController = controller;
@@ -172,15 +131,10 @@ export class GuestDetailOverlay {
 
     void this.loadDetail(controller.signal);
     void this.loadAvailability(controller.signal);
-    this.maybeResolveStream();
   }
 
   close() {
     if (!this.root || this.root.hidden) return;
-    if (this.player?.isOpen) {
-      this.player.close();
-      return;
-    }
     this.abortController?.abort();
     this.abortController = null;
     this.root.hidden = true;
@@ -189,7 +143,6 @@ export class GuestDetailOverlay {
     document.removeEventListener("keydown", this.boundKeyDown, true);
     this.item = null;
     this.meta = null;
-    this.stream = null;
     try {
       if (this.returnFocus && typeof this.returnFocus.focus === "function") {
         this.returnFocus.focus({ preventScroll: true });
@@ -202,10 +155,6 @@ export class GuestDetailOverlay {
   destroy() {
     this.abortController?.abort();
     document.removeEventListener("keydown", this.boundKeyDown, true);
-    this.player?.destroy?.();
-    this.playerHost?.remove?.();
-    this.playerHost = null;
-    this.player = null;
     this.root?.remove?.();
     this.root = null;
     document.documentElement.classList.remove("gd-open");
@@ -223,9 +172,6 @@ export class GuestDetailOverlay {
       if (signal.aborted || this.item !== item || !detail) return;
       this.meta = { ...this.meta, ...detail };
       this.renderAll();
-      // A title matched to the Internet Archive can start preparing its
-      // public-domain stream as soon as it is known to be playable.
-      this.maybeResolveStream();
     } catch (_) {}
   }
 
@@ -241,105 +187,12 @@ export class GuestDetailOverlay {
       if (signal.aborted || this.item !== item) return;
       this.availabilityState = "error";
     }
-    if (this.availability?.canPlay === false) this.autoPlay = false;
-    this.maybeResolveStream();
-    this.maybeAutoPlay();
     this.renderAll();
-  }
-
-  canPlay() {
-    if (!this.item) return false;
-    if (isArchiveItem(this.item)) return true;
-    if (this.availabilityState === "loading") return false;
-    return this.availability?.canPlay !== false;
-  }
-
-  maybeResolveStream() {
-    if (this.streamState !== "idle") return;
-    if (this.availabilityState === "loading" && !isArchiveItem(this.item)) return;
-    if (!this.canPlay()) {
-      this.streamState = "blocked";
-      this.renderAll();
-      return;
-    }
-    this.resolveStream();
-  }
-
-  async resolveStream() {
-    if (this.streamState === "loading") return;
-    const item = this.item;
-    this.streamState = "loading";
-    this.renderAll();
-    const meta = this.meta || item;
-    try {
-      const streams = await resolveInternetArchiveStreams({
-        title: meta.name || item.name || "",
-        year: yearOf(meta) || yearOf(item),
-        archiveItem: meta.archiveItem || item.archiveItem || null,
-        signal: this.abortController?.signal,
-        timeoutMs: 8500
-      });
-      if (this.item !== item || this.abortController?.signal?.aborted) return;
-      const stream = Array.isArray(streams) ? streams.find((entry) => entry?.url) : null;
-      this.stream = stream || null;
-      this.streamState = stream ? "ready" : "unavailable";
-    } catch (_) {
-      if (this.item !== item) return;
-      this.stream = null;
-      this.streamState = "unavailable";
-    }
-    this.renderAll();
-    if (this.stream?.url) this.maybeAutoPlay();
-  }
-
-  maybeAutoPlay() {
-    if (!this.autoPlay || !this.stream?.url) return;
-    if (this.availabilityState === "loading" && !isArchiveItem(this.item)) return;
-    if (!this.canPlay()) {
-      this.autoPlay = false;
-      return;
-    }
-    this.autoPlay = false;
-    this.openStream(this.stream);
-  }
-
-  startPlayback() {
-    if (!this.canPlay()) return;
-    if (this.stream?.url) {
-      this.openStream(this.stream);
-      return;
-    }
-    if (this.streamState !== "loading") {
-      this.resolveStream();
-    }
-  }
-
-  openStream(stream) {
-    if (!stream?.url) return;
-    this.autoPlay = false;
-    const meta = this.meta || this.item || {};
-    const host = this.ensurePlayerHost();
-    host.hidden = false;
-    const opened = this.player.open({
-      url: stream.url,
-      type: /\.m3u8(?:$|[?#])/i.test(stream.url) ? "hls" : "auto",
-      title: meta.name || this.item?.name || "Now Playing",
-      subtitle: [yearOf(meta), stream.quality].filter(Boolean).join(" • "),
-      poster: meta.poster || this.item?.poster || "",
-      subtitles: Array.isArray(stream.subtitles) ? stream.subtitles : [],
-      sourceLabel: stream.addonName || "Internet Archive"
-    });
-    if (!opened) {
-      host.hidden = true;
-    }
   }
 
   availabilityBadge() {
     if (this.availabilityState === "loading") {
       return `<span class="gd-badge is-loading">Checking OTT release…</span>`;
-    }
-    if (isArchiveItem(this.item)) {
-      return `<span class="gd-badge is-ok">Public Domain • Free & Legal</span>`;
     }
     if (!this.availability) {
       return `<span class="gd-badge">Release status unavailable</span>`;
@@ -372,11 +225,7 @@ export class GuestDetailOverlay {
     } else {
       posterEl.hidden = true;
     }
-    q("[data-gd-kicker]").textContent = isArchiveItem(item)
-      ? "Internet Archive • Public Domain"
-      : meta.type === "series"
-        ? "Series"
-        : "Movie";
+    q("[data-gd-kicker]").textContent = meta.type === "series" ? "Series" : "Movie";
     q("[data-gd-title]").textContent = title;
 
     const tokens = metaTokens(meta);
@@ -399,56 +248,19 @@ export class GuestDetailOverlay {
       .join("");
 
     const links = officialWatchLinks(this.availability);
-    const playButton = q("[data-gd-play]");
-    const playLabel = q("[data-gd-play-label]");
     const noticeEl = q("[data-gd-notice]");
     const linksEl = q("[data-gd-links]");
-    const sourceNote = q("[data-gd-source-note]");
 
     linksEl.innerHTML = links
       .slice(0, 3)
       .map(
         (link) =>
-          `<a class="gd-link-btn" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${renderIcon("external")}<span>${escapeHtml(link.label)}</span></a>`
+          `<a class="gd-link-btn" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${renderIcon("external")}<span>Watch on ${escapeHtml(link.label)}</span></a>`
       )
       .join("");
 
-    const blocked = !this.canPlay();
-    const ready = !blocked && this.streamState === "ready" && Boolean(this.stream?.url);
-    playButton.hidden = !ready;
-    playButton.disabled = !ready;
-    playButton.classList.toggle("is-ready", ready);
-    if (ready) {
-      playLabel.textContent = isArchiveItem(item) ? "Play Free" : "Play";
-      playButton.setAttribute(
-        "aria-label",
-        `Play ${title} from Internet Archive${this.stream.quality ? ` (${this.stream.quality})` : ""}`
-      );
-    }
-
-    let notice = "";
-    if (blocked && this.availability) {
-      const presentation = availabilityPresentation(this.availability);
-      notice = `<div class="gd-notice-card is-blocked"><strong>${escapeHtml(presentation.label)}</strong><span>${escapeHtml(presentation.note)}</span></div>`;
-    } else if (!blocked && this.streamState === "unavailable") {
-      notice = `<div class="gd-notice-card"><strong>No free legal stream found</strong><span>${
-        links.length
-          ? "This title is not in the public-domain library. Watch it on its official OTT platform:"
-          : "This title is not in the public-domain library and no OTT platform was found for your region."
-      }</span></div>`;
-    } else if (!blocked && this.streamState === "ready" && this.stream) {
-      notice = `<div class="gd-notice-card is-ready"><strong>${escapeHtml(this.stream.title || "Direct stream ready")}</strong><span>${escapeHtml(
-        this.stream.description || "Plays instantly in your browser."
-      )}</span></div>`;
-    } else if (blocked === false && this.availability?.status === "digital" && links.length) {
-      notice = `<div class="gd-notice-card is-ok"><strong>${escapeHtml(
-        availabilityPresentation(this.availability).label
-      )}</strong><span>${escapeHtml(availabilityPresentation(this.availability).note)}</span></div>`;
-    }
-    noticeEl.innerHTML = notice;
-
-    sourceNote.innerHTML = isArchiveItem(item)
-      ? `${renderIcon("archive")}<span>Streaming a public-domain film directly from the Internet Archive. Subtitles are converted to WebVTT by ZYLO.</span>`
-      : `<span>Release status checked via JustWatch for your region. ZYLO only plays legal direct streams and never offers CAM or theatrical prints.</span>`;
+    const presentation = availabilityPresentation(this.availability);
+    noticeEl.innerHTML = this.availabilityState === "loading" ? "" :
+      `<div class="gd-notice-card is-${presentation.tone === "available" ? "ok" : presentation.tone === "blocked" ? "blocked" : "neutral"}"><strong>${escapeHtml(presentation.label)}</strong><span>${escapeHtml(presentation.note)}</span></div>`;
   }
 }

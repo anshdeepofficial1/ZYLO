@@ -39,6 +39,7 @@ test("theatrical prints are excluded even when all filename methods are allowed"
     .map((quality) => row(quality, `Film.1080p.${quality}.mkv`));
   assert.deepEqual(filterFilenameStreams([...prints, web], { filenameStreamFilter: ["all"] }), [web]);
   assert.deepEqual(filterFilenameStreams([row("camera", "Camera.Obscura.WEB-DL.mp4")]).map(({ id }) => id), ["camera"]);
+  assert.deepEqual(filterFilenameStreams([row("mpegts", "Film.WEB-DL.ts")]).map(({ id }) => id), ["mpegts"]);
 });
 test("new filename filter defaults All and never revives retired metadata preferences", () => {
   assert.equal(normalizePlayerSettings({}).filenamePlaybackRoutingEnabled, true);

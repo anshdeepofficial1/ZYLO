@@ -6,13 +6,13 @@ test("root and native home are public entry routes, not sign-in or device link",
  for(const path of ["/sign-in","/sign-in/qr","/link","/watch","/settings"])assert.equal(isPublicHomeEntry(path),false);
 });
 
-test("the public catalog renders curated classics when every metadata request fails", async (t) => {
+test("movies and series remain discoverable when every metadata request fails", async (t) => {
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline"); });
-  const progressive = [];
-  const pending = loadGuestHomeRows({ onRow: (row) => progressive.push(row) });
-  assert.equal(progressive[0]?.catalogId, "free-classics");
-  assert.deepEqual(await pending, progressive);
-  assert.ok(progressive[0].result.data.items.length > 0);
+  const rows = await loadGuestHomeRows();
+  assert.deepEqual(rows.map((row) => row.type), ["movie", "series"]);
+  assert.ok(rows.every((row) => row.result.data.items.every((item) => /^tt\d+$/.test(item.id))));
+  const [search] = await loadGuestHomeRows({ query: "Severance" });
+  assert.equal(search.result.data.items[0]?.type, "series");
 });
 test("guest profile contains no account information",()=>{
  assert.deepEqual(guestProfilePresentation(),{guest:true,activeProfileName:"Sign In",activeProfileInitial:"",showProfileSelector:true});

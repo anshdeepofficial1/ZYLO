@@ -1,7 +1,8 @@
 import { renderFilenamePlaybackBadge } from "../../components/filenamePlaybackBadge.js";
 import { filterFilenameStreams } from "../../../core/streams/filenameStreamPolicy.js";
 import {
-  availabilityInputFromItem, availabilityPresentation, checkOttAvailability, getCachedOttAvailability
+  availabilityInputFromItem, availabilityPresentation, checkOttAvailability, getCachedOttAvailability,
+  officialWatchLinks
 } from "../../../core/availability/ottAvailabilityClient.js";
 import {
   StartupLoadingOverlay,
@@ -3357,13 +3358,14 @@ export const MetaDetailsScreen = {
   async openStreamRoute(params, options) {
     params = { ...params, castItems: this.castItems || [] };
     const browser = Platform.isBrowser();
+    let availability;
     const savedSettings = PlayerSettingsStore.get();
     const settings = browser && !isAutoPlayEffectivelyEnabled(savedSettings)
       ? { ...savedSettings, streamAutoPlayMode: "FIRST_STREAM" }
       : savedSettings;
     if (browser) {
       const detailToken = this.detailLoadToken;
-      const availability = await checkOttAvailability(this.playbackAvailabilityInput(this.meta), { timeoutMs: 4500 });
+      availability = await checkOttAvailability(this.playbackAvailabilityInput(this.meta), { timeoutMs: 4500 });
       if (detailToken !== this.detailLoadToken || Router.getCurrent() !== "detail") return false;
       if (availability.status !== "digital") {
         const notice = availabilityPresentation(availability);
@@ -3422,6 +3424,7 @@ export const MetaDetailsScreen = {
       shouldCancel: cancelled,
       deadlineAt,
       returnOnFirstMatch: true,
+      fallbackFromRegex: browser,
       signal: controller.signal
     });
     reportAutoPlaySelection("detail", resolution, settings);
@@ -3434,7 +3437,14 @@ export const MetaDetailsScreen = {
     if (!resolution.selected) {
       if (browser) {
         this.cancelRouteHandoff();
-        this.showPlaybackNotice("No playable source found", "No eligible stream was found for this title.");
+        const links = officialWatchLinks(availability);
+        this.showPlaybackNotice(
+          links.length ? "Watch on an official service" : "Playback unavailable in ZYLO",
+          links.length
+            ? "This title has no in-app stream. Choose an official service to watch it."
+            : "This title needs an authorized playback source. No official watch link is listed for your region.",
+          links
+        );
         return false;
       }
       StartupLoadingOverlay.finish();
@@ -4245,12 +4255,21 @@ export const MetaDetailsScreen = {
     });
   },
 
-  showPlaybackNotice(title, subtitle) {
+  showPlaybackNotice(title, subtitle, links = []) {
     if (Router.getCurrent() !== "detail") return;
     this.destroyDetailHoldDialog();
     this.detailHoldDialog = new NuvioDialog({
       title, subtitle,
-      buttons: [{ label: "OK", onAction: () => this.destroyDetailHoldDialog() }],
+      buttons: [
+        ...links.slice(0, 4).map(({ label, url }) => ({
+          label: `Watch on ${label}`,
+          onAction: () => {
+            window.open(url, "_blank", "noopener,noreferrer");
+            this.destroyDetailHoldDialog();
+          }
+        })),
+        { label: "Close", onAction: () => this.destroyDetailHoldDialog() }
+      ],
       onDismiss: () => { this.detailHoldDialog = null; }
     }).mount(document.body);
   },
@@ -4263,6 +4282,24 @@ export const MetaDetailsScreen = {
     const container = this.container;
     const update = (availability) => {
       container.classList.toggle("zylo-playback-unverified", availability?.status !== "digital");
+      const primary = container.querySelector('[data-action="playDefault"]');
+      if (!primary) return;
+      container.querySelector(".zylo-ott-links")?.remove();
+      const links = officialWatchLinks(availability);
+      if (!links.length) return;
+      const group = document.createElement("div");
+      group.className = "gd-links zylo-ott-links";
+      group.setAttribute("aria-label", "Official streaming services");
+      for (const { label, url } of links.slice(0, 3)) {
+        const link = document.createElement("a");
+        link.className = "gd-link-btn";
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `Watch on ${label}`;
+        group.append(link);
+      }
+      primary.after(group);
     };
     update(cached);
     if (!cached) {
@@ -4290,16 +4327,17 @@ export const MetaDetailsScreen = {
     } else if (!this.pendingFocusRestore) {
       this.pendingFocusRestore = this.captureDetailFocus();
     }
-    this.updatePlaybackVisibility(meta);
     const isSeries = isSeriesDetailMeta(meta, this.episodes);
     if (isSeries) {
       this.renderSeriesLayout(meta);
+      this.updatePlaybackVisibility(meta);
       if (this.pendingEpisodeSelection) {
         this.renderEpisodeStreamChooser();
       }
       return;
     }
     this.renderMovieLayout(meta);
+    this.updatePlaybackVisibility(meta);
     if (this.pendingMovieSelection) {
       this.renderMovieStreamChooser();
     }
@@ -7803,6 +7841,14 @@ export const MetaDetailsScreen = {
       }
       if (targetEpisode?.id) {
         await this.openEpisodeStreamChooser(targetEpisode.id, { startOver, manualSelection });
+      } else if (Platform.isBrowser()) {
+        const availability = getCachedOttAvailability(this.playbackAvailabilityInput(this.meta));
+        const links = officialWatchLinks(availability);
+        this.showPlaybackNotice(
+          links.length ? "Watch on an official service" : "No episodes available",
+          links.length ? "Open an official service to see available episodes." : "No playable episode is listed.",
+          links
+        );
       }
       return;
     }

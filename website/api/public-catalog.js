@@ -1,7 +1,6 @@
 import {
-  buildCinemetaCatalogUrl, buildCinemetaSearchUrl, cinematicFetchJson, mapCinemetaMeta
+  buildCinemetaCatalogUrl, buildCinemetaSearchUrl, cinematicFetchJson, fallbackCinemetaItems, mapCinemetaMeta
 } from "../js/core/metadata/cinemetaClient.js";
-import { getCuratedArchiveItems } from "../js/data/repository/internetArchiveStreams.js";
 
 function catalogResult(item) {
   return {
@@ -47,10 +46,9 @@ export default async function handler(req, res) {
       .filter(Boolean);
   }));
   const items = responses.flatMap((response) => response.status === "fulfilled" ? response.value : []);
-  const classics = language ? [] : getCuratedArchiveItems(14);
-  const fallback = route === "search"
-    ? classics.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-    : classics;
+  const fallback = language ? [] : ["movie", "series"].flatMap((type) =>
+    fallbackCinemetaItems(type, route === "search" ? query : "")
+  );
   const results = (items.length ? items : fallback).map(catalogResult);
   res.setHeader("Cache-Control", route === "discover" && items.length
     ? "public, s-maxage=300, stale-while-revalidate=600"

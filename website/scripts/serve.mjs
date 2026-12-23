@@ -30,7 +30,6 @@ import { normalizeRemuxPolicy, normalizeRemuxCacheMiB } from "../js/core/player/
 
 import { createMdbListBridgeHandler } from "../services/mdblist-bridge/bridge.mjs";
 import { queryJustWatchAvailability } from "../server-lib/ottAvailability.js";
-import { fetchArchiveSubtitleVtt } from "../server-lib/iaSubtitle.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -437,27 +436,6 @@ const server = http.createServer(async (request, response) => {
         "Cache-Control": "public, max-age=600"
       });
       response.end(JSON.stringify(result));
-      return;
-    }
-    if (requestUrl.pathname === "/api/ia-subtitle") {
-      response.setHeader("Access-Control-Allow-Origin", "*");
-      try {
-        const { vtt } = await fetchArchiveSubtitleVtt(
-          requestUrl.searchParams.get("id"),
-          requestUrl.searchParams.get("file")
-        );
-        response.writeHead(200, {
-          "Content-Type": "text/vtt; charset=utf-8",
-          "Cache-Control": "public, max-age=86400"
-        });
-        response.end(vtt);
-      } catch (error) {
-        response.writeHead(Number(error?.statusCode || 502), {
-          "Content-Type": "application/json; charset=utf-8",
-          "Cache-Control": "no-store"
-        });
-        response.end(JSON.stringify({ error: error?.message || "Subtitle unavailable" }));
-      }
       return;
     }
     if (requestUrl.pathname.startsWith("/api/debrid/")) {

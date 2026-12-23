@@ -10,6 +10,16 @@ const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const FAILURE_CACHE_TTL_MS = 5 * 60 * 1000;
 const memory = new Map();
 
+function browserCountry() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone === "Asia/Kolkata" || zone === "Asia/Calcutta") return "IN";
+  for (const locale of globalThis.navigator?.languages || []) {
+    const region = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2})(?:-|$)/i.exec(locale)?.[1];
+    if (region) return region.toUpperCase();
+  }
+  return "IN";
+}
+
 function isLocalBrowserHost() {
   const host = String(globalThis.location?.hostname || "").toLowerCase();
   return !host || host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
@@ -23,14 +33,14 @@ export function availabilityInputFromItem(item = {}, overrides = {}) {
     imdbId: String(item.imdbId || (/^tt\d+$/i.test(String(item.id || "")) ? item.id : "")).trim(),
     tmdbId: String(item.tmdbId || item.moviedb_id || "").trim(),
     type: item.type === "series" || item.type === "show" ? "series" : "movie",
-    country: String(overrides.country || "IN").toUpperCase(),
+    country: browserCountry(),
     ...overrides
   };
 }
 
 export function availabilityCacheKey(input = {}) {
   const type = normalizeObjectType(input.type);
-  const country = String(input.country || "IN").toUpperCase();
+  const country = String(input.country || browserCountry()).toUpperCase();
   const imdbId = String(input.imdbId || "").trim().toLowerCase();
   const tmdbId = String(input.tmdbId || "").replace(/[^0-9]/g, "");
   const title = String(input.title || "")
@@ -100,7 +110,7 @@ export async function checkOttAvailability(input = {}, options = {}) {
     imdbId: String(input.imdbId || "").trim(),
     tmdbId: String(input.tmdbId || "").trim(),
     type: input.type === "series" || input.type === "show" ? "series" : "movie",
-    country: String(input.country || "IN").trim().toUpperCase().slice(0, 2) || "IN"
+    country: String(input.country || browserCountry()).trim().toUpperCase().slice(0, 2) || "IN"
   };
   if (!normalized.title && !normalized.imdbId && !normalized.tmdbId) {
     return buildUnknownAvailability(normalized, "No title information to verify.");
@@ -179,10 +189,12 @@ export function officialWatchLinks(availability) {
   const links = [];
   for (const offer of offers) {
     const url = String(offer?.url || "").trim();
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-    seen.add(url);
+    const label = String(offer?.packageName || "Watch officially").trim();
+    const key = offer?.packageName ? label.toLowerCase() : url;
+    if (!/^https?:\/\//i.test(url) || seen.has(key)) continue;
+    seen.add(key);
     links.push({
-      label: String(offer?.packageName || "Watch officially"),
+      label,
       url,
       type: String(offer?.monetizationType || "")
     });

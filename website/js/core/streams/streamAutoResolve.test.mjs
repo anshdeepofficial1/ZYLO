@@ -82,6 +82,20 @@ test("nothing matching still returns the whole list for the screen to show", asy
   assert.equal(result.streams.length, 1, "the fetch is not wasted");
 });
 
+test("browser regex fallback plays the first eligible stream without accepting CAM", async () => {
+  const result = await resolveAutoPlayStream({
+    itemType: "movie",
+    videoId: "tt1",
+    settings: { streamAutoPlayMode: "REGEX_MATCH", streamAutoPlayRegex: "2160p" },
+    fallbackFromRegex: true,
+    repository: fakeRepository([[
+      stream("Film 2160p HDCAM", "https://a.example/cam"),
+      stream("Film 1080p WEB-DL", "https://a.example/web")
+    ]])
+  });
+  assert.equal(result.selected?.url, "https://a.example/web");
+});
+
 test("a grace period keeps a partial list from deciding too early", async () => {
   // Wait is five seconds and the clock never advances, so no chunk may decide.
   // The complete list still decides, because the grace period is about waiting
