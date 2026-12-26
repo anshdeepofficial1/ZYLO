@@ -1,0 +1,16 @@
+{
+  "id": "com.example.zylo.authorized-media",
+  "version": "1.0.0",
+  "name": "My Authorized Media",
+  "description": "Example Stremio-compatible addon for media you own or are licensed to stream.",
+  "logo": "https://YOUR_DOMAIN.example/assets/zylo-addon.png",
+  "resources": [
+    { "name": "catalog", "types": ["movie", "series"], "idPrefixes": ["tt"] },
+    { "name": "meta", "types": ["movie", "series"], "idPrefixes": ["tt"] },
+    { "name": "stream", "types": ["movie", "series"], "idPrefixes": ["tt"] }
+  ],
+  "types": ["movie", "series"],
+  "idPrefixes": ["tt"],
+  "behaviorHints": { "configurable": true, "configurationRequired": true, "p2p": false },
+  "catalogs": []
+}
