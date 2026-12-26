@@ -351,6 +351,37 @@ class StreamAutoPlaySelectorTest {
     }
 
     @Test
+    fun `zylo direct hdplay4u stream is auto played before higher quality addon streams`() {
+        val other = stream(
+            addonName = "Other Addon",
+            url = "https://example.com/movie.2160p.mkv",
+            name = "Movie 2160p",
+        )
+        val zyloDirect = StreamItem(
+            name = "1080p · Hindi",
+            title = "Movie 1080p Hindi",
+            description = "HDPlay4u · 1080p · Direct HLS",
+            url = "https://cdn.example/movie/master.m3u8",
+            addonName = "ZYLO Direct",
+            addonId = "zylo_servers",
+            streamType = "application/x-mpegURL",
+            behaviorHints = StreamBehaviorHints(bingeGroup = "hdplay4u|default|hi|1080p"),
+        )
+
+        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
+            streams = listOf(other, zyloDirect),
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("Other Addon"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+        )
+
+        assertEquals(zyloDirect, selected)
+    }
+
+    @Test
     fun `nested exclusions do not crash regex selection`() {
         val stream = stream(
             addonName = "Direct Addon",

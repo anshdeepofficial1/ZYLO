@@ -852,6 +852,11 @@ internal fun StreamDestination(
                     )
                 },
                 onBack = onBack,
+                onOpenDownloads = {
+                    navController.navigate(DownloadsRoute()) {
+                        launchSingleTop = true
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }

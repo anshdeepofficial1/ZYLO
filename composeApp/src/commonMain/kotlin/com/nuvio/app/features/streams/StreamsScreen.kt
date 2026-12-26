@@ -71,6 +71,7 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
+import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadPreferencesRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
@@ -130,6 +131,7 @@ fun StreamsScreen(
         resumeProgressFraction: Float?,
     ) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val useNativeNavigation = LocalUseNativeNavigation.current
@@ -400,6 +402,9 @@ fun StreamsScreen(
                                     includeSubtitles = DownloadPreferencesRepository.preferences.value.includeSubtitles,
                                 )
                                 NuvioToastController.show(result.toastMessage())
+                                if (result == DownloadEnqueueResult.Started || result == DownloadEnqueueResult.Replaced) {
+                                    onOpenDownloads()
+                                }
                             }
                             else -> {
                                 val message = resolved.toastMessage()
@@ -427,6 +432,9 @@ fun StreamsScreen(
                         includeSubtitles = DownloadPreferencesRepository.preferences.value.includeSubtitles,
                     )
                     NuvioToastController.show(result.toastMessage())
+                    if (result == DownloadEnqueueResult.Started || result == DownloadEnqueueResult.Replaced) {
+                        onOpenDownloads()
+                    }
                 }
             },
             onOpen = { stream, openExternally ->

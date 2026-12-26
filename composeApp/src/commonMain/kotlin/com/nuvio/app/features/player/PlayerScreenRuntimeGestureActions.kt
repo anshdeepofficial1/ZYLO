@@ -284,7 +284,7 @@ internal fun PlayerScreenRuntime.activateHoldToSpeed() {
     val controller = playerController ?: return
     if (speedBoostRestoreSpeed != null) return
 
-    val targetSpeed = playerSettingsUiState.holdToSpeedValue
+    val targetSpeed = playerSettingsUiState.holdToSpeedValue.coerceIn(1f, 4f)
     val currentSpeed = playbackSnapshot.playbackSpeed
     if (abs(currentSpeed - targetSpeed) < 0.01f) return
 

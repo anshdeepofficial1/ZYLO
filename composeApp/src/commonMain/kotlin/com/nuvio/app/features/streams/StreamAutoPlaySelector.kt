@@ -212,8 +212,15 @@ object StreamAutoPlaySelector {
         }
         // Highest print quality wins first (4K > 2K > 1080p > 720p > 480p), then the preferred
         // audio language, then direct URLs over torrents so playback starts quickly.
+        // ZYLO Direct (HDPlay4u) is the instant first path: when the user has not asked for a
+        // specific resolution, its unlocked HLS stream is chosen before slower addon copies.
+        // If it fails, the remaining candidates still fall back in quality order.
+        val preferZyloDirect = preferredQuality == StreamQualityPreference.HIGHEST_AVAILABLE
         val qualityComparator =
-            compareBy<StreamItem> { stream -> preferredQuality.selectionRank(stream) }
+            compareBy<StreamItem> { stream ->
+                if (preferZyloDirect && stream.addonId == Hdplay4uStreams.ADDON_ID) 0 else 1
+            }
+                .thenBy { stream -> preferredQuality.selectionRank(stream) }
                 .thenBy { stream -> StreamContentFilter.audioLanguageRank(stream, preferredAudioLanguage) }
                 .thenBy { stream -> stream.autoPlaySelectionRank() }
         // A confirmed binge group is the last source that actually worked for this title. Keep it

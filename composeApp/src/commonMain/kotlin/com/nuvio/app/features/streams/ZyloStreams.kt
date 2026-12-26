@@ -17,7 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 object ZyloStreams {
     private const val addonName = "ZYLO Direct"
     private const val addonId = "zylo_servers"
-    private const val requestTimeoutMs = 8_000L
+    private const val hdplayTimeoutMs = 7_500L
+    private const val fallbackRequestTimeoutMs = 6_000L
     private const val defaultUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -42,9 +43,6 @@ object ZyloStreams {
         var imdbId = rawId.takeIf { it.startsWith("tt", ignoreCase = true) } ?: meta?.imdbId
         var tmdbId = rawId.takeIf { it.all(Char::isDigit) }
 
-        if (tmdbId == null && !imdbId.isNullOrBlank()) {
-            tmdbId = TmdbService.ensureTmdbId(imdbId, type)
-        }
         if (imdbId == null && !tmdbId.isNullOrBlank()) {
             imdbId = tmdbId.toIntOrNull()?.let { TmdbService.tmdbToImdb(it, type) }
         }
@@ -54,50 +52,89 @@ object ZyloStreams {
         val isSeries = type.equals("series", ignoreCase = true) ||
             type.equals("tv", ignoreCase = true) || season != null
         val streamType = if (isSeries) "series" else "movie"
+        val expectedTitle = meta?.name
+        val expectedYear = expectedReleaseYear(meta?.releaseDate, meta?.releaseInfo)
+        val expectedImdbId = meta?.imdbId ?: imdbId
 
-        val queryIds = buildQueryIds(
-            isSeries = isSeries,
-            rawId = rawId,
-            imdbId = imdbId,
-            tmdbId = tmdbId,
-            season = resolvedSeason,
-            episode = resolvedEpisode,
-        )
-
-        var directStreams = emptyList<StreamItem>()
-        for (queryId in queryIds) {
-            val endpoint = "https://hd.plavio.site/stream/$streamType/$queryId.json"
-            val response = withTimeoutOrNull(requestTimeoutMs) {
+        // ZYLO Direct (HDPlay4u) is always the first path: one page fetch plus the local QuickJS
+        // seal unlock, with no TMDB lookup or third-party round trip in front of playback.
+        val hdplayStreams = if (!imdbId.isNullOrBlank()) {
+            withTimeoutOrNull(hdplayTimeoutMs) {
                 runCatching {
-                    httpRequestRaw(
-                        method = "GET",
-                        url = endpoint,
-                        headers = mapOf(
-                            "Accept" to "application/json",
-                            "User-Agent" to defaultUserAgent,
-                        ),
-                        body = "",
+                    Hdplay4uStreams.resolve(
+                        type = streamType,
+                        imdbId = imdbId,
+                        expectedTitle = expectedTitle,
+                        season = resolvedSeason,
+                        episode = resolvedEpisode,
                     )
                 }.getOrNull()
-            }
-            if (response == null || response.status !in 200..299 || response.body.isBlank()) continue
-
-            val parsed = runCatching {
-                StreamParser.parse(
-                    payload = response.body,
-                    addonName = addonName,
-                    addonId = addonId,
-                    expectedTitle = meta?.name,
-                )
-            }.getOrDefault(emptyList())
-            directStreams = prepareDirectStreams(
-                streams = parsed,
-                expectedTitle = meta?.name,
-                expectedYear = expectedReleaseYear(meta?.releaseDate, meta?.releaseInfo),
-                expectedImdbId = meta?.imdbId ?: imdbId,
-                verifyTitle = true,
+            }.orEmpty()
+        } else {
+            emptyList()
+        }
+        var directStreams = prepareDirectStreams(
+            streams = hdplayStreams,
+            expectedTitle = expectedTitle,
+            expectedYear = expectedYear,
+            expectedImdbId = expectedImdbId,
+            verifyTitle = true,
+        ).map { stream ->
+            stream.copy(
+                sourceName = "HDPlay4u",
+                addonName = addonName,
+                addonId = addonId,
+                streamType = stream.streamType ?: Hdplay4uStreams.HLS_STREAM_TYPE,
             )
-            if (directStreams.isNotEmpty()) break
+        }
+
+        // Slow provider fallback only when the HDPlay4u unlock produced nothing usable.
+        if (directStreams.isEmpty()) {
+            if (tmdbId == null && !imdbId.isNullOrBlank()) {
+                tmdbId = TmdbService.ensureTmdbId(imdbId, type)
+            }
+            val queryIds = buildQueryIds(
+                isSeries = isSeries,
+                rawId = rawId,
+                imdbId = imdbId,
+                tmdbId = tmdbId,
+                season = resolvedSeason,
+                episode = resolvedEpisode,
+            )
+            for (queryId in queryIds) {
+                val endpoint = "https://hd.plavio.site/stream/$streamType/$queryId.json"
+                val response = withTimeoutOrNull(fallbackRequestTimeoutMs) {
+                    runCatching {
+                        httpRequestRaw(
+                            method = "GET",
+                            url = endpoint,
+                            headers = mapOf(
+                                "Accept" to "application/json",
+                                "User-Agent" to defaultUserAgent,
+                            ),
+                            body = "",
+                        )
+                    }.getOrNull()
+                }
+                if (response == null || response.status !in 200..299 || response.body.isBlank()) continue
+
+                val parsed = runCatching {
+                    StreamParser.parse(
+                        payload = response.body,
+                        addonName = addonName,
+                        addonId = addonId,
+                        expectedTitle = meta?.name,
+                    )
+                }.getOrDefault(emptyList())
+                directStreams = prepareDirectStreams(
+                    streams = parsed,
+                    expectedTitle = expectedTitle,
+                    expectedYear = expectedYear,
+                    expectedImdbId = expectedImdbId,
+                    verifyTitle = true,
+                )
+                if (directStreams.isNotEmpty()) break
+            }
         }
 
         return AddonStreamGroup(

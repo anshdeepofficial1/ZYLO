@@ -10,13 +10,13 @@ internal data class PlaybackBufferSettings(
     val targetBufferSizeMb: Int = DEFAULT_TARGET_BUFFER_MB,
 ) {
     companion object {
-        const val DEFAULT_MIN_BUFFER_MS = 15_000
-        /** Forward buffer: keep up to 100 seconds of media ahead of the playhead by default. */
-        const val DEFAULT_MAX_BUFFER_MS = 100_000
-        const val DEFAULT_BUFFER_FOR_PLAYBACK_MS = 5_000
-        const val DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
-        const val DEFAULT_BACK_BUFFER_MS = 10_000
-        const val DEFAULT_TARGET_BUFFER_MB = 100
+        const val DEFAULT_MIN_BUFFER_MS = 20_000
+        /** Forward buffer: keep up to 120 seconds of media ahead of the playhead by default. */
+        const val DEFAULT_MAX_BUFFER_MS = 120_000
+        const val DEFAULT_BUFFER_FOR_PLAYBACK_MS = 2_000
+        const val DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
+        const val DEFAULT_BACK_BUFFER_MS = 15_000
+        const val DEFAULT_TARGET_BUFFER_MB = 150
 
         const val MIN_DURATION_SEC = 5
         const val MAX_DURATION_SEC_HEAP = 120

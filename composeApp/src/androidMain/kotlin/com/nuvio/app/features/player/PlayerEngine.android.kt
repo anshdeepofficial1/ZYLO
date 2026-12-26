@@ -1016,7 +1016,7 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun setPlaybackSpeed(speed: Float) {
-                    exoPlayer.setPlaybackSpeed(speed)
+                    exoPlayer.setPlaybackSpeed(speed.coerceIn(0.25f, 4f))
                 }
 
                 override fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {
@@ -2272,7 +2272,7 @@ private fun ExoPlayer.snapshot(): PlayerPlaybackSnapshot {
         durationMs = duration.coerceAtLeast(0L),
         positionMs = currentPosition.coerceAtLeast(0L),
         bufferedPositionMs = bufferedPosition.coerceAtLeast(0L),
-        playbackSpeed = playbackParameters.speed,
+        playbackSpeed = playbackParameters.speed.coerceIn(0.25f, 4f),
         videoWidth = videoWidth,
         videoHeight = videoHeight,
     )

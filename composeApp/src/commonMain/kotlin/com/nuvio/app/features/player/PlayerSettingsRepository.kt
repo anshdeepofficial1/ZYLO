@@ -350,7 +350,7 @@ object PlayerSettingsRepository {
             ?.let { runCatching { PlayerResizeMode.valueOf(it) }.getOrNull() }
             ?: PlayerResizeMode.Fit
         holdToSpeedEnabled = PlayerSettingsStorage.loadHoldToSpeedEnabled() ?: true
-        holdToSpeedValue = PlayerSettingsStorage.loadHoldToSpeedValue() ?: 2f
+        holdToSpeedValue = (PlayerSettingsStorage.loadHoldToSpeedValue() ?: 2f).coerceIn(1f, 4f)
         touchGesturesEnabled = PlayerSettingsStorage.loadTouchGesturesEnabled() ?: true
         externalPlayerEnabled = PlayerSettingsStorage.loadExternalPlayerEnabled() ?: false
         externalPlayerForwardSubtitles = PlayerSettingsStorage.loadExternalPlayerForwardSubtitles() ?: false
